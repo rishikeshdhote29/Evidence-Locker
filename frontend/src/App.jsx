@@ -188,6 +188,10 @@ function AppContent() {
   const [statusRemarks, setStatusRemarks] = useState('');
   const [statusOfficerName, setStatusOfficerName] = useState('');
   const [statusRecipientUnit, setStatusRecipientUnit] = useState('');
+  const [filingChannel, setFilingChannel] = useState('1930');
+  const [filingAcknowledgement, setFilingAcknowledgement] = useState('');
+  const [filingDate, setFilingDate] = useState(new Date().toISOString().slice(0, 10));
+  const [officialFilingConfirmed, setOfficialFilingConfirmed] = useState(false);
   const [selectedFiles, setSelectedFiles] = useState([]);
   const [autoExtractedFields, setAutoExtractedFields] = useState([]);
   const [metadataExtracting, setMetadataExtracting] = useState(false);
@@ -202,6 +206,9 @@ function AppContent() {
   const canUpload = roleCanUpload(role);
   const canUpdateStatus = roleCanUpdateStatus(role);
   const canEditEvidenceMetadata = roleCanEditEvidenceMetadata(role);
+  const hasFilingPermission = Boolean(activeComplaint?.officialFilingPermission?.grantedAt);
+  const canRecordOfficialFiling =
+    role === 'victim' || (['support', 'admin'].includes(role) && hasFilingPermission);
 
   async function extractMetadataForFiles(files) {
     if (!files.length) {
@@ -534,6 +541,87 @@ function AppContent() {
     await openComplaint(activeComplaintId);
   };
 
+  const recordOfficialFiling = async (event) => {
+    event.preventDefault();
+    if (!activeComplaintId || !officialFilingConfirmed) {
+      setMessage('Confirm that you have filed through an official channel first.');
+      return;
+    }
+    setLoading(true);
+    setMessage('');
+    try {
+      await api.recordOfficialFiling(
+        activeComplaintId,
+        {
+          channel: filingChannel,
+          acknowledgementNumber: filingAcknowledgement,
+          filingDate,
+          confirmOfficialFiling: officialFilingConfirmed,
+        },
+        token
+      );
+      setFilingAcknowledgement('');
+      setOfficialFilingConfirmed(false);
+      setMessage('Official filing acknowledgement recorded.');
+      await openComplaint(activeComplaintId);
+      await loadComplaints();
+    } catch (error) {
+      setMessage(error.message);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const setOfficialFilingPermission = async (granted) => {
+    if (!activeComplaintId || role !== 'victim') return;
+    setLoading(true);
+    setMessage('');
+    try {
+      await api.setFilingPermission(activeComplaintId, granted, token);
+      setMessage(granted ? 'Helper permission granted.' : 'Helper permission revoked.');
+      await openComplaint(activeComplaintId);
+    } catch (error) {
+      setMessage(error.message);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const downloadSignedPackage = async () => {
+    if (!activeComplaintId) return;
+    setLoading(true);
+    setMessage('');
+    try {
+      const blob = await api.downloadSignedPackage(activeComplaintId, token);
+      downloadBlob(blob, `complaint-${activeComplaintId.slice(-6)}-signed-package.json`);
+      setMessage('Signed handover package downloaded. Attach it through the official complaint channel.');
+      await openComplaint(activeComplaintId);
+      await loadComplaints();
+    } catch (error) {
+      setMessage(error.message);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const verifyLatestSignedPackage = async () => {
+    if (!activeComplaintId) return;
+    setLoading(true);
+    setMessage('');
+    try {
+      const result = await api.verifyLatestSignedPackage(activeComplaintId, token);
+      setMessage(
+        result.valid
+          ? `Package integrity verified. Manifest SHA-256: ${result.calculatedManifestHash}`
+          : `Package integrity check failed: manifest hash ${result.manifestHashMatches ? 'matches' : 'does not match'}; signature ${result.signatureValid ? 'valid' : 'invalid'}.`
+      );
+    } catch (error) {
+      setMessage(error.message);
+    } finally {
+      setLoading(false);
+    }
+  };
+
    const downloadEvidence = async (item) => {
      try {
        const blob = await api.downloadEvidence(item._id, token);
@@ -819,6 +907,114 @@ function AppContent() {
                   ))}
                 </div>
               </div>
+
+              {activeComplaint ? (
+                <div className="glass-card p-6">
+                  <h3 className="text-lg font-semibold text-white">Step 8: Official filing and handover</h3>
+                  <p className="mt-2 text-sm text-slate-300">
+                    First file your complaint through the official channel and keep its acknowledgement number. Evidence Locker does not file or attach anything to the government portal on your behalf.
+                  </p>
+                  <div className="mt-3 flex flex-wrap gap-3 text-sm">
+                    <a className="text-sky-300 underline" href="tel:1930">Call 1930</a>
+                    <a className="text-sky-300 underline" href="https://cybercrime.gov.in" target="_blank" rel="noreferrer">Open cybercrime.gov.in</a>
+                  </div>
+                  {activeComplaint.officialFiling ? (
+                    <div className="mt-4 rounded-2xl border border-emerald-400/20 bg-emerald-500/10 p-4 text-sm text-emerald-100">
+                      <p>Recorded channel: {activeComplaint.officialFiling.channel}</p>
+                      <p>Acknowledgement number: {activeComplaint.officialFiling.acknowledgementNumber}</p>
+                      <p>Filing date: {formatDate(activeComplaint.officialFiling.filingDate)}</p>
+                      <p>Status: {activeComplaint.officialFiling.status} (the official portal is not updated by Evidence Locker)</p>
+                    </div>
+                  ) : null}
+                  {role === 'victim' ? (
+                    <div className="mt-4">
+                      <p className="text-sm text-slate-300">
+                        {hasFilingPermission
+                          ? 'A helper is authorized to record the official acknowledgement for this complaint.'
+                          : 'Helpers cannot record the official acknowledgement unless you explicitly authorize them.'}
+                      </p>
+                      <button
+                        type="button"
+                        className="secondary-button mt-3"
+                        disabled={loading}
+                        onClick={() => setOfficialFilingPermission(!hasFilingPermission)}
+                      >
+                        {hasFilingPermission ? 'Revoke helper permission' : 'Authorize a helper'}
+                      </button>
+                    </div>
+                  ) : null}
+                  {['support', 'admin'].includes(role) && !hasFilingPermission ? (
+                    <p className="mt-4 text-sm text-amber-200">
+                      The victim must authorize a helper before you can record this filing.
+                    </p>
+                  ) : null}
+                  {canRecordOfficialFiling ? (
+                    <form className="mt-4 space-y-3" onSubmit={recordOfficialFiling}>
+                      <label>
+                        <span className="label-text">Official filing channel</span>
+                        <select className="input-field" value={filingChannel} onChange={(event) => setFilingChannel(event.target.value)}>
+                          <option value="1930">1930 helpline</option>
+                          <option value="cybercrime.gov.in">cybercrime.gov.in</option>
+                        </select>
+                      </label>
+                      <label>
+                        <span className="label-text">Acknowledgement number</span>
+                        <input
+                          className="input-field"
+                          value={filingAcknowledgement}
+                          onChange={(event) => setFilingAcknowledgement(event.target.value)}
+                          maxLength={128}
+                          required
+                        />
+                      </label>
+                      <label>
+                        <span className="label-text">Official filing date</span>
+                        <input
+                          type="date"
+                          className="input-field"
+                          value={filingDate}
+                          max={new Date().toISOString().slice(0, 10)}
+                          onChange={(event) => setFilingDate(event.target.value)}
+                          required
+                        />
+                      </label>
+                      <label className="flex items-start gap-3 text-sm text-slate-300">
+                        <input
+                          type="checkbox"
+                          className="mt-1 min-h-0"
+                          checked={officialFilingConfirmed}
+                          onChange={(event) => setOfficialFilingConfirmed(event.target.checked)}
+                        />
+                        <span>I have already filed this complaint through the selected official channel and received this acknowledgement number.</span>
+                      </label>
+                      <button className="primary-button" type="submit" disabled={loading || !officialFilingConfirmed}>
+                        Record official acknowledgement
+                      </button>
+                    </form>
+                  ) : null}
+                  <div className="mt-4 border-t border-white/10 pt-4">
+                    <p className="text-sm text-slate-300">
+                      After recording the acknowledgement, export the signed package and attach it yourself to the official complaint as supporting material.
+                    </p>
+                    <button
+                      type="button"
+                      className="secondary-button mt-3"
+                      onClick={downloadSignedPackage}
+                      disabled={loading || !activeComplaint.officialFiling}
+                    >
+                      Download signed handover package
+                    </button>
+                    <button
+                      type="button"
+                      className="secondary-button mt-3 ml-2"
+                      onClick={verifyLatestSignedPackage}
+                      disabled={loading || !activeComplaint.officialFiling}
+                    >
+                      Verify latest package integrity
+                    </button>
+                  </div>
+                </div>
+              ) : null}
 
               {activeComplaint ? (
                 <div className="glass-card p-6">

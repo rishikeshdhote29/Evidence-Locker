@@ -94,6 +94,22 @@ export const api = {
       token,
       body: JSON.stringify(payload),
     }),
+  recordOfficialFiling: (id, payload, token) =>
+    request(`/api/complaints/${id}/filing`, {
+      method: 'POST',
+      token,
+      body: JSON.stringify(payload),
+    }),
+  setFilingPermission: (id, granted, token) =>
+    request(`/api/complaints/${id}/filing-permission`, {
+      method: 'POST',
+      token,
+      body: JSON.stringify({ granted }),
+    }),
+  verifySignedPackage: (id, packageId, token) =>
+    request(`/api/complaints/${id}/package/${packageId}/verify`, { token }),
+  verifyLatestSignedPackage: (id, token) =>
+    request(`/api/complaints/${id}/package/verify`, { token }),
   listComplaints: (token) => request('/api/complaints', { token }),
   getComplaint: (id, token) => request(`/api/complaints/${id}`, { token }),
   uploadEvidence: (complaintId, formData, token) =>
@@ -129,6 +145,8 @@ export const api = {
       token,
     }),
   downloadPackage: (complaintId, token) => downloadRequest(`/api/complaints/${complaintId}/package`, { token }),
+  downloadSignedPackage: (complaintId, token) =>
+    downloadRequest(`/api/complaints/${complaintId}/package/export`, { token }),
   getJurisdiction: (state, fraudType) =>
     request(`/api/jurisdiction?state=${encodeURIComponent(state)}&fraudType=${encodeURIComponent(fraudType)}`),
 };
