@@ -96,7 +96,45 @@ Review complaint status
 Forward / accept / reject / request clarification
   ↓
 Generate police-ready complaint package
+  ↓
+Victim files through 1930 or cybercrime.gov.in and records the acknowledgement
+  ↓
+Export the signed package and attach it to the official complaint
 ```
+
+### Official filing and handover
+
+Evidence Locker supports handover documentation only; it does not file a complaint, contact a government system, or attach files to an official report.
+
+1. The victim first files through the official 1930 helpline or [cybercrime.gov.in](https://cybercrime.gov.in).
+2. On the complaint page, record the channel, acknowledgement number, and filing date. The acknowledgement number is required and must be unique across complaints.
+3. If a support worker or admin is recording the filing, the victim must first select **Authorize a helper** on that complaint. The victim can revoke this permission at any time. Victims can record their own filing without granting helper permission.
+4. Upload at least one evidence item with a valid SHA-256 hash, then choose **Download signed handover package**. This creates a package record linked to the complaint and its official acknowledgement.
+5. Attach the package or its PDF to the official complaint yourself, using the official channel's supported process. Evidence Locker cannot confirm that the official portal received an attachment.
+
+The export is a JSON envelope in `evidence-locker-handover-v1` format. It includes:
+
+- `packageId` and `format`
+- `manifest`, containing the complaint ID, generation time, official filing details, evidence metadata and SHA-256 hashes, certificate-template references, and the complaint PDF's SHA-256
+- `manifestHash`, the SHA-256 hash of the canonicalized manifest
+- `signature`, an HMAC-SHA-256 integrity signature generated with the backend `SECURITY_SECRET`
+- `package`, containing the PDF filename, content type, SHA-256, and PDF bytes encoded as Base64 in `contentBase64`
+
+The PDF contains two separate draft pages: an **Electronic Record Producer Certificate** and an **Electronic Record Examiner Certificate**. They include the device/source, device identifiers, hash-value, and signature fields. Complete and review the templates before use; they are not completed legal attestations.
+
+The **Verify latest package integrity** action checks the latest package record stored in Evidence Locker by recomputing its manifest hash and validating its server signature. It detects a changed stored manifest; it does not verify a file after it has been downloaded or prove that an official portal accepted the attachment. The HMAC signature is an application integrity check, not a public-key signature, government seal, or legal certification.
+
+#### Handover API
+
+These authenticated complaint routes implement the handover workflow:
+
+| Method | Route | Purpose |
+| --- | --- | --- |
+| `POST` | `/api/complaints/:id/filing` | Record an official channel, acknowledgement number, and filing date |
+| `POST` | `/api/complaints/:id/filing-permission` | Grant or revoke victim permission for a helper to record filing |
+| `GET` | `/api/complaints/:id/package/export` | Generate and download a signed JSON package |
+| `GET` | `/api/complaints/:id/package/verify` | Verify the latest stored package |
+| `GET` | `/api/complaints/:id/package/:packageId/verify` | Verify a specific stored package |
 
 ---
 

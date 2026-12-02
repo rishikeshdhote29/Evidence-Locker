@@ -1,12 +1,21 @@
 const express = require('express');
 
 const Complaint = require('../models/Complaint');
+const ComplaintPackage = require('../models/ComplaintPackage');
 const Evidence = require('../models/Evidence');
 const generateComplaintPackagePdf = require('../utils/pdf');
+const {
+  createSignedHandoverPackage,
+  verifyHandoverPackageIntegrity,
+} = require('../services/handoverService');
 const { ROLES, isComplaintOwner, requireRole } = require('../middleware/access');
 const { requireAuth } = require('../middleware/auth');
 const { encryptText, decryptText } = require('../utils/security');
 const { writeAuditLog } = require('../utils/audit');
+const {
+  validateOfficialFiling,
+  canRecordOfficialFiling,
+} = require('../utils/officialFiling');
 
 const router = express.Router();
 const FRAUD_TYPES = ['UPI Fraud', 'Phishing', 'Social Media Harassment', 'Loan App Fraud', 'Other'];
@@ -86,6 +95,45 @@ async function loadAccessibleComplaint(req, res, id) {
   }
 
   return complaint;
+}
+
+async function respondWithPackageVerification(req, res, next, packageId) {
+  try {
+    const complaint = await loadAccessibleComplaint(req, res, req.params.id);
+    if (!complaint) {
+      return null;
+    }
+
+    const filter = { complaintId: complaint._id };
+    if (packageId) {
+      filter._id = packageId;
+    }
+    let packageQuery = ComplaintPackage.findOne(filter);
+    if (!packageId) {
+      packageQuery = packageQuery.sort({ createdAt: -1 });
+    }
+    const packageRecord = await packageQuery;
+    if (!packageRecord) {
+      return res.status(404).json({ message: 'Package not found for this complaint.' });
+    }
+
+    const verification = verifyHandoverPackageIntegrity(packageRecord);
+    await writeAuditLog({
+      req,
+      action: 'complaint.package_verification',
+      statusCode: 200,
+      metadata: {
+        complaintId: String(complaint._id),
+        packageId: String(packageRecord._id),
+        valid: verification.valid,
+        manifestHashMatches: verification.manifestHashMatches,
+      },
+    });
+
+    return res.json({ packageId: String(packageRecord._id), ...verification });
+  } catch (error) {
+    return next(error);
+  }
 }
 
 router.use(requireAuth());
@@ -236,6 +284,102 @@ router.put('/:id', requireRole([ROLES.VICTIM, ROLES.SUPPORT, ROLES.ADMIN]), asyn
   }
 });
 
+router.post('/:id/filing', requireRole([ROLES.VICTIM, ROLES.SUPPORT, ROLES.ADMIN]), async (req, res, next) => {
+  try {
+    const complaint = await loadAccessibleComplaint(req, res, req.params.id);
+    if (!complaint) {
+      return null;
+    }
+
+    if (req.body.confirmOfficialFiling !== true) {
+      return res.status(400).json({ message: 'Confirm that the complaint was filed through the official channel.' });
+    }
+
+    if (!canRecordOfficialFiling(req.user.role, complaint)) {
+      await writeAuditLog({
+        req,
+        action: 'complaint.official_filing_denied',
+        statusCode: 403,
+        metadata: { complaintId: String(complaint._id), reason: 'victim_permission_required' },
+      });
+      return res.status(403).json({ message: 'Victim permission is required before a helper can record this official filing.' });
+    }
+
+    const validation = validateOfficialFiling(req.body);
+    if (validation.error) {
+      return res.status(400).json({ message: validation.error });
+    }
+
+    const { channel, acknowledgementNumber, filingDate } = validation.filing;
+    const reusedAcknowledgement = await Complaint.findOne({
+      'officialFiling.acknowledgementNumber': acknowledgementNumber,
+      _id: { $ne: complaint._id },
+    })
+      .select('_id')
+      .lean();
+    if (reusedAcknowledgement) {
+      return res.status(409).json({ message: 'This acknowledgement number is already linked to another complaint.' });
+    }
+
+    complaint.officialFiling = {
+      channel,
+      acknowledgementNumber,
+      filingDate,
+      status: 'filed',
+    };
+    await complaint.save();
+
+    await writeAuditLog({
+      req,
+      action: 'complaint.official_filing_recorded',
+      statusCode: 200,
+      metadata: { complaintId: String(complaint._id), channel, filingDate: filingDate.toISOString() },
+    });
+
+    return res.json({
+      message: 'Official filing acknowledgement recorded.',
+      complaint: decryptComplaintFields(complaint),
+    });
+  } catch (error) {
+    if (error.code === 11000 && error.keyPattern?.['officialFiling.acknowledgementNumber']) {
+      return res.status(409).json({ message: 'This acknowledgement number is already linked to another complaint.' });
+    }
+    return next(error);
+  }
+});
+
+router.post('/:id/filing-permission', requireRole([ROLES.VICTIM]), async (req, res, next) => {
+  try {
+    const complaint = await loadAccessibleComplaint(req, res, req.params.id);
+    if (!complaint) {
+      return null;
+    }
+
+    if (typeof req.body.granted !== 'boolean') {
+      return res.status(400).json({ message: 'granted must be a boolean.' });
+    }
+
+    complaint.officialFilingPermission = req.body.granted
+      ? { grantedAt: new Date(), grantedBy: getRequesterClientId(req) }
+      : undefined;
+    await complaint.save();
+
+    await writeAuditLog({
+      req,
+      action: req.body.granted ? 'complaint.filing_permission_granted' : 'complaint.filing_permission_revoked',
+      statusCode: 200,
+      metadata: { complaintId: String(complaint._id) },
+    });
+
+    return res.json({
+      message: req.body.granted ? 'Helper permission granted.' : 'Helper permission revoked.',
+      complaint: decryptComplaintFields(complaint),
+    });
+  } catch (error) {
+    return next(error);
+  }
+});
+
 router.patch('/:id/status', requireRole([ROLES.SUPPORT, ROLES.POLICE, ROLES.ADMIN]), async (req, res, next) => {
   try {
     const complaint = await Complaint.findById(req.params.id);
@@ -284,6 +428,46 @@ router.patch('/:id/status', requireRole([ROLES.SUPPORT, ROLES.POLICE, ROLES.ADMI
     return next(error);
   }
 });
+
+router.get('/:id/package/export', async (req, res, next) => {
+  try {
+    const complaint = await loadAccessibleComplaint(req, res, req.params.id);
+    if (!complaint) {
+      return null;
+    }
+
+    const { packageRecord, envelope } = await createSignedHandoverPackage({
+      complaint,
+      createdBy: req.user.id,
+    });
+
+    await writeAuditLog({
+      req,
+      action: 'complaint.package_export_signed',
+      statusCode: 200,
+      metadata: {
+        complaintId: String(complaint._id),
+        packageId: String(packageRecord._id),
+        manifestHash: packageRecord.manifestHash,
+        evidenceCount: envelope.manifest.evidence.length,
+      },
+    });
+
+    res.setHeader('Content-Type', 'application/vnd.evidence-locker.package+json');
+    res.setHeader(
+      'Content-Disposition',
+      `attachment; filename="Evidence-Locker-Complaint-${String(complaint._id).slice(-6)}-signed-package.json"`
+    );
+    return res.send(JSON.stringify(envelope));
+  } catch (error) {
+    return next(error);
+  }
+});
+
+router.get('/:id/package/verify', (req, res, next) => respondWithPackageVerification(req, res, next));
+router.get('/:id/package/:packageId/verify', (req, res, next) =>
+  respondWithPackageVerification(req, res, next, req.params.packageId)
+);
 
 router.get('/:id/package', async (req, res, next) => {
   try {

@@ -1,5 +1,44 @@
 const mongoose = require('mongoose');
 
+const officialFilingSchema = new mongoose.Schema(
+  {
+    channel: {
+      type: String,
+      required: true,
+      enum: ['1930', 'cybercrime.gov.in'],
+    },
+    acknowledgementNumber: {
+      type: String,
+      required: true,
+      trim: true,
+    },
+    filingDate: {
+      type: Date,
+      required: true,
+    },
+    status: {
+      type: String,
+      enum: ['filed', 'package-exported', 'package-attached'],
+      default: 'filed',
+    },
+  },
+  { _id: false }
+);
+
+const officialFilingPermissionSchema = new mongoose.Schema(
+  {
+    grantedAt: {
+      type: Date,
+      required: true,
+    },
+    grantedBy: {
+      type: String,
+      required: true,
+    },
+  },
+  { _id: false }
+);
+
 const complaintSchema = new mongoose.Schema(
   {
     clientId: {
@@ -51,6 +90,14 @@ const complaintSchema = new mongoose.Schema(
       enum: ['draft', 'submitted', 'under-review', 'forwarded', 'accepted', 'rejected', 'pending-clarification', 'package-ready'],
       default: 'submitted',
     },
+    officialFiling: {
+      type: officialFilingSchema,
+      default: undefined,
+    },
+    officialFilingPermission: {
+      type: officialFilingPermissionSchema,
+      default: undefined,
+    },
     handoff: {
       forwardedAt: {
         type: Date,
@@ -87,6 +134,11 @@ const complaintSchema = new mongoose.Schema(
   {
     timestamps: true,
   }
+);
+
+complaintSchema.index(
+  { 'officialFiling.acknowledgementNumber': 1 },
+  { unique: true, sparse: true }
 );
 
 module.exports = mongoose.model('Complaint', complaintSchema);

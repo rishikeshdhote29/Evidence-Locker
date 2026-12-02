@@ -14,6 +14,17 @@ function hashValue(value) {
   return crypto.createHmac('sha256', secret).update(String(value || '')).digest('hex');
 }
 
+function signValue(value) {
+  const secret = getSecretBytes();
+  return crypto.createHmac('sha256', secret).update(String(value || '')).digest('hex');
+}
+
+function verifyValue(value, signature) {
+  const expected = Buffer.from(signValue(value), 'hex');
+  const actual = Buffer.from(String(signature || ''), 'hex');
+  return actual.length === expected.length && crypto.timingSafeEqual(actual, expected);
+}
+
 function createOtp() {
   // return `${Math.floor(100000 + Math.random() * 900000)}`;
   return "111111";
@@ -55,6 +66,8 @@ function decryptText(value) {
 
 module.exports = {
   hashValue,
+  signValue,
+  verifyValue,
   createOtp,
   createSessionToken,
   encryptText,

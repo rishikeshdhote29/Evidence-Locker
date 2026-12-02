@@ -136,22 +136,13 @@ function centerText(page, text, centerX, y, { font, size, color = rgb(0.1, 0.1, 
   });
 }
 
-/**
- * Draws the Section 65B attestation as a single, self-contained certificate
- * page: bordered like a formal certificate, with a declaration paragraph
- * that has blanks for name/designation, and a signature block at the
- * bottom. Nothing else is placed on this page, and nothing on this page
- * flows past its own fixed layout, so it will always occupy exactly one
- * fresh page.
- */
-function drawSection65BCertificatePage(page, { margin, width, boldFont, regularFont, complaintId }) {
+function drawCertificatePage(page, { margin, width, boldFont, regularFont, title, lines }) {
   const pageWidth = page.getWidth();
   const pageHeight = page.getHeight();
   const navy = rgb(0.1, 0.25, 0.45);
   const ink = rgb(0.15, 0.15, 0.15);
   const centerX = pageWidth / 2;
 
-  // Outer + inner decorative border, certificate-style.
   const borderInset = margin - 14;
   page.drawRectangle({
     x: borderInset,
@@ -172,88 +163,40 @@ function drawSection65BCertificatePage(page, { margin, width, boldFont, regularF
 
   let y = pageHeight - margin - 20;
 
-  centerText(page, 'CERTIFICATE UNDER SECTION 65B', centerX, y, { font: boldFont, size: 16, color: navy });
-  y -= 20;
-  centerText(page, 'OF THE INDIAN EVIDENCE ACT, 1872', centerX, y, { font: boldFont, size: 16, color: navy });
+  centerText(page, title, centerX, y, { font: boldFont, size: 14, color: navy });
   y -= 22;
-  centerText(page, '(Draft Template — Requires Review and Attestation by Lawful Certifying Authority)', centerX, y, {
+  centerText(page, 'DRAFT TEMPLATE - Complete the fields and obtain appropriate review/signature', centerX, y, {
     font: regularFont,
-    size: 9.5,
+    size: 8.5,
     color: ink,
   });
-  y -= 10;
+  y -= 14;
 
-  // Divider rule under the title block.
   page.drawLine({
     start: { x: margin + 30, y },
     end: { x: pageWidth - margin - 30, y },
     thickness: 1,
     color: navy,
   });
-  y -= 30;
+  y -= 23;
 
-  const paragraphMaxWidth = width - 20;
-  const paragraphX = margin + 10;
-
-  const declaration = `I, ______________________________________________, holding the position/rank of ______________________________________________, do hereby certify, pursuant to Section 65B of the Indian Evidence Act, 1872, that the electronic records annexed to Complaint ID: ${complaintId} were produced from a device or computer system under my lawful control and management, and that, to the best of my knowledge and belief, the said records have not been altered, tampered with, or manipulated during the course of their collection, storage, or transfer.`;
-
-  y = drawWrappedText(page, declaration, paragraphX, y, {
-    font: regularFont,
-    size: 11,
-    maxWidth: paragraphMaxWidth,
-    color: ink,
-    lineGap: 7,
-  }) - 16;
-
-  const notes = [
-    'This certificate is a draft format only and is not, by itself, a completed legal attestation.',
-    'Final execution requires the signature of the lawful certifying person named above, followed by review by the investigating authority prior to court filing.',
-  ];
-  notes.forEach((note) => {
-    y = drawWrappedText(page, note, paragraphX, y, {
-      font: regularFont,
-      size: 9.5,
-      maxWidth: paragraphMaxWidth,
-      color: rgb(0.35, 0.35, 0.35),
-      lineGap: 5,
-    }) - 6;
-  });
-
-  // Signature block, anchored near the bottom of the page.
-  const blockY = margin + 130;
-  const lineLength = (width - 40) / 2 - 10;
-  const leftX = margin + 10;
-  const rightX = margin + 10 + (width - 40) / 2 + 10;
-
-  const signatureRow = (label, x, rowY) => {
-    page.drawLine({
-      start: { x, y: rowY },
-      end: { x: x + lineLength, y: rowY },
-      thickness: 1,
+  lines.forEach((line) => {
+    const isSection = line === 'Device Details:';
+    y = drawWrappedText(page, line, margin + 10, y, {
+      font: isSection ? boldFont : regularFont,
+      size: 10,
+      maxWidth: width - 20,
       color: ink,
-    });
-    page.drawText(label, {
-      x,
-      y: rowY - 14,
-      size: 9,
-      font: regularFont,
-      color: rgb(0.35, 0.35, 0.35),
-    });
-  };
-
-  signatureRow('Name of Declarant', leftX, blockY);
-  signatureRow('Designation / Rank', rightX, blockY);
-  signatureRow('Signature', leftX, blockY - 55);
-  signatureRow('Date', rightX, blockY - 55);
-  signatureRow('Place', leftX, blockY - 110);
-  signatureRow('Police Verification / Reviewing Officer', rightX, blockY - 110);
+      lineGap: 4,
+    }) - (line ? 4 : 7);
+  });
 
   centerText(
     page,
-    `Packet generated on: ${new Date().toLocaleDateString('en-IN')}`,
+    'Evidence Locker - Certificate template',
     centerX,
     margin + 20,
-    { font: regularFont, size: 8.5, color: rgb(0.5, 0.5, 0.5) }
+    { font: regularFont, size: 8, color: rgb(0.5, 0.5, 0.5) }
   );
 }
 
@@ -305,6 +248,9 @@ async function generateComplaintPackagePdf({ complaint, evidences }) {
     ['Fraud type', complaint.fraudType],
     ['Incident date', complaint.incidentDate],
     ['Status', complaint.status],
+    ['Official filing channel', complaint.officialFiling?.channel || '-'],
+    ['Official acknowledgement number', complaint.officialFiling?.acknowledgementNumber || '-'],
+    ['Official filing date', formatDate(complaint.officialFiling?.filingDate)],
     ['Handoff unit', complaint.handoff?.recipientUnit || '-'],
     ['Assigned officer', complaint.handoff?.officerName || '-'],
     ['Forwarded at', formatDate(complaint.handoff?.forwardedAt)],
@@ -402,19 +348,82 @@ async function generateComplaintPackagePdf({ complaint, evidences }) {
     ) - 4;
   });
 
-  // Section 65B attestation gets its own dedicated, fresh page laid out as
-  // a formal certificate rather than another paragraph in the running text.
+  // Keep the two certificate templates on separate pages.
   page = pdfDoc.addPage([595.28, 841.89]);
-  drawSection65BCertificatePage(page, {
+  drawCertificatePage(page, {
     margin,
     width,
     boldFont,
     regularFont,
-    complaintId: complaint._id,
+    title: 'ELECTRONIC RECORD PRODUCER CERTIFICATE',
+    lines: [
+      'I, __________________________ (Name), son/daughter/spouse of ____________________,',
+      'residing/employed at ____________________________________________, do hereby',
+      'solemnly affirm and state as follows:',
+      '',
+      'I have produced the electronic record/output taken from the following device/source:',
+      '[ ] Computer/Storage Media   [ ] DVR   [ ] Mobile   [ ] Flash Drive',
+      '[ ] CD/DVD   [ ] Server   [ ] Cloud   [ ] Other: ____________',
+      '',
+      'Device Details:',
+      'Make & Model: ______________________________',
+      'Colour: ____________________________________',
+      'Serial Number: _____________________________',
+      'IMEI/UIN/UID/MAC/Cloud ID: _______________________________________',
+      'Other relevant information: _______________________________________',
+      '',
+      'The device/source was under my lawful control and functioning properly during the',
+      'relevant period, and any malfunction did not affect the accuracy of the record.',
+      '',
+      'The HASH value(s) of the electronic record is/are:',
+      '[ ] SHA1: ____________',
+      '[ ] SHA256: ____________',
+      '[ ] MD5: ____________',
+      '[ ] Other (specify): ____________',
+      '(Hash report enclosed)',
+      '',
+      'Signature: __________________',
+      'Name: _______________________',
+      'Date (DD/MM/YYYY): __________',
+      'Time (IST): ________ hours',
+      'Place: ______________________',
+    ],
   });
 
-  // Whatever follows (Chain of Custody, etc.) starts on its own fresh page
-  // too, so the certificate page is never shared with other content.
+  page = pdfDoc.addPage([595.28, 841.89]);
+  drawCertificatePage(page, {
+    margin,
+    width,
+    boldFont,
+    regularFont,
+    title: 'ELECTRONIC RECORD EXAMINER CERTIFICATE',
+    lines: [
+      'I, __________________________ (Name), son/daughter/spouse of ____________________,',
+      'residing/employed at ____________________________________________, do hereby',
+      'solemnly affirm and state as follows:',
+      '',
+      'I have examined the electronic record/output produced from the following device/source:',
+      '[ ] Computer/Storage Media   [ ] DVR   [ ] Mobile   [ ] Flash Drive',
+      '[ ] CD/DVD   [ ] Server   [ ] Cloud   [ ] Other: ____________',
+      '',
+      'Device Details:',
+      'Make & Model: ______________________________',
+      'Colour: ____________________________________',
+      'Serial Number: _____________________________',
+      'IMEI/UIN/UID/MAC/Cloud ID: _______________________________________',
+      'Other relevant information: _______________________________________',
+      '',
+      'I confirm that the electronic record corresponds to the device/source mentioned above.',
+      '',
+      'Signature of Expert: _______________',
+      'Name: _____________________________',
+      'Date (DD/MM/YYYY): ________________',
+      'Time (IST): ________ hours',
+      'Place: ____________________________',
+    ],
+  });
+
+  // Start the chain-of-custody section on a fresh page after the certificates.
   page = pdfDoc.addPage([595.28, 841.89]);
   y = page.getHeight() - margin;
 
