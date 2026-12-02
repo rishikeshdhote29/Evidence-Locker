@@ -6,7 +6,7 @@ const connectDatabase = require('./config/db');
 const { startRetentionJob } = require('./utils/retention');
 const { isSmtpConfigured } = require('./utils/mail');
 
-const PORT = process.env.PORT || 5000;
+const PORT = process.env.PORT || 8000;
 
 async function start() {
   await connectDatabase();
